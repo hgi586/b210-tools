@@ -28,6 +28,7 @@ All commands run from this folder. The 437B is on `/dev/usbtmc0` (kernel `usbtmc
    `python3 measure_rx.py --tx-gain 54 --channel 1 --rx-channel 0 --no-iq-tracking --stop 5950 --setup "..." --output data/signal.csv`
 5. **Scale**: `python3 analyze_rx.py data/leak.csv data/signal.csv --csv data/scale.csv --png data/scale.png`
 6. **Verify** after reconnecting the cable: a signal run at a few gains (`--gains 0:40:10`), then `python3 verify_scale.py data/scale.csv data/verif.csv`.
+7. **Export for CyberEther**: `python3 to_cyberether_csv.py data/scale.csv data/calibration-<serial>.csv` writes the file proposed in [luigifcruz/CyberEther#515](https://github.com/luigifcruz/CyberEther/issues/515): one row per gain, one column per frequency in MHz, a `level_dbm` row with the source level, and the dBFS readings in the cells. It is the same layout as a file filled by hand from a signal generator and a marker. `--gains 20 40` keeps only some gains.
 
 A full sweep (119 frequencies × 77 gains) takes about 15 minutes. `measure_rx.py` stops the tone if the sensor reads above -20 dBm (`--max-power`), the top of the 8481D's square-law range.
 
@@ -59,6 +60,7 @@ A full sweep (119 frequencies × 77 gains) takes about 15 minutes. `measure_rx.p
 | `b210.py`, `sweep.py` | B210 access, tone transmitter, burst receiver, tone level; frequency plan |
 | `measure_rx.py` | leak and signal runs (optionally with the meter) |
 | `analyze_rx.py`, `verify_scale.py` | scale and leak bound; check against a new run |
+| `to_cyberether_csv.py` | export the scale as a calibration CSV (`data/calibration-31B92DD.csv` for the clone) |
 | `repeat_rx1.sh`, `compare_conn.py`, `compare_repeats.py`, `wiggle.py` | connection repeatability |
 | `settle_test.py`, `analyze_settle.py` | tone level versus time after a retune |
 | `measure_source.py`, `compare_pad.py`, `compare_leak.py`, `compare_scale.py`, `plot_leak.py` | earlier source, pad and leak studies |
