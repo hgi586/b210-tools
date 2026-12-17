@@ -4,6 +4,7 @@ Two small tools used to turn a USRP B210 (here a clone with a Kintex-7 FPGA) and
 
 - **[`cap/`](cap/)**: a UHD capture program that records the raw sample stream to disk in SigMF and proves, from the FPGA timestamps, that no sample is missing.
 - **[`cal/`](cal/)**: Python scripts that calibrate the receiver's 0 dBFS in dBm against an HP 437B power meter, per frequency and RX gain, with the B210's own transmitter as the source.
+- **[`docs/`](docs/)**: the *Spectrum Analyzer Manual* for CyberEther with a B210: screen, keyboard and mouse controls, settings, Max Hold, Spectral Density, readings in dBm, the LO offset, real-time and noise figures, and the B210 setup for 61.44 MS/s. Read [the PDF](docs/spectrum-analyzer-manual.pdf), or download [the HTML](docs/spectrum-analyzer-manual.html) (one file, figures included) and open it in a browser. The source is `docs/manual-src/manual.html`; `docs/manual-src/build.sh` rebuilds both with LibreOffice.
 
 The CyberEther changes used with them are upstream pull requests: [luigifcruz/CyberEther, author hgi586](https://github.com/luigifcruz/CyberEther/pulls?q=is%3Apr+author%3Ahgi586).
 

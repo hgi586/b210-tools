@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberEther Spectrum Analyzer Manual</title>
+<style>
+  :root {
+    --ink: #1b1b1f; --muted: #5a5a63; --rule: #d9d9de; --accent: #1f6fb2;
+    --code-bg: #f3f3f5; --note-bg: #eef5fb; --warn-bg: #fdf4e3; --page: #ffffff;
+  }
+  html { background: var(--page); }
+  body { font: 16px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+         color: var(--ink); max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 2.1em; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 28px; }
+  h2 { font-size: 1.45em; margin: 40px 0 10px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.12em; margin: 24px 0 6px; }
+  p, li { max-width: 72ch; }
+  code, kbd, pre { font-family: "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace; font-size: 0.9em; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  kbd { border: 1px solid #b9b9c2; border-bottom-width: 2px; border-radius: 4px; padding: 0 6px;
+        background: #fafafa; white-space: nowrap; }
+  pre { background: var(--code-bg); padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 18px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--rule); }
+  th { font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  td:first-child { white-space: nowrap; }
+  .note, .warn { padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+  .note { background: var(--note-bg); }
+  .warn { background: var(--warn-bg); }
+  .tag { display: inline-block; font-size: 0.75em; font-weight: 600; padding: 1px 7px; border-radius: 10px;
+         background: #e3eefa; color: var(--accent); vertical-align: 1px; white-space: nowrap; }
+  figure { margin: 16px 0 22px; }
+  figure img { width: 100%; border: 1px solid var(--rule); border-radius: 4px; }
+  figcaption { color: var(--muted); font-size: 0.9em; margin-top: 6px; }
+  nav ol { columns: 2; column-gap: 32px; padding-left: 20px; }
+  nav li { margin: 2px 0; }
+  a { color: var(--accent); }
+  .meta { color: var(--muted); font-size: 0.88em; }
+  @media print {
+    body { max-width: none; padding: 0; font-size: 11pt; }
+    h2 { break-before: auto; break-after: avoid; }
+    figure, table, .note, .warn, pre { break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+    nav { break-after: page; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Spectrum Analyzer Manual</h1>
+<p class="subtitle">CyberEther with a USRP B210 &mdash; controls, settings and measurements</p>
+
+<p class="meta">Written from the CyberEther source code (<code>main</code>, December 2026) and from tests on a USRP B210 clone (AD9361, Kintex-7) at 61.44 MS/s. Features that are not in CyberEther&rsquo;s <code>main</code> yet are marked with the pull request that adds them, for example <span class="tag">PR #548</span>, or <span class="tag">test build</span> for the dBm calibration and the reference-level display, which are not proposed yet.</p>
+
+<nav>
+<h3>Contents</h3>
+<ol>
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#screen">Reading the screen</a></li>
+  <li><a href="#keyboard">Keyboard</a></li>
+  <li><a href="#mouse">Mouse and markers</a></li>
+  <li><a href="#settings">Analyzer settings</a></li>
+  <li><a href="#maxhold">Max Hold</a></li>
+  <li><a href="#density">Spectral Density</a></li>
+  <li><a href="#text">Text size</a></li>
+  <li><a href="#dbm">Readings in dBm</a></li>
+  <li><a href="#center">The line at the center: LO Offset</a></li>
+  <li><a href="#realtime">What &ldquo;real time&rdquo; means here</a></li>
+  <li><a href="#noise">Reading noise levels</a></li>
+  <li><a href="#b210">B210 setup for 61.44 MS/s</a></li>
+  <li><a href="#trouble">Troubleshooting</a></li>
+</ol>
+</nav>
+
+<h2 id="overview">1. Overview</h2>
+<p>The <b>Spectrum Analyzer</b> block turns complex samples into a spectrum: it applies a window, computes an FFT, converts to dB and draws the result as a trace, a waterfall, a 3D waterfall, or a trace above a waterfall. A typical flowgraph is:</p>
+<pre>SDR  &rarr;  Duplicate (to CUDA, Memory: Host)  &rarr;  Spectrum Analyzer (CUDA)</pre>
+<p>Every FFT covers consecutive samples, with no gap between frames, so a burst cannot fall between two acquisitions as long as the stream loses nothing (see <a href="#realtime">section 11</a>).</p>
+
+<figure>
+  <img width="640" src="fig-analyzer-915-lo2.png" alt="Full-screen spectrum analyzer at 915 MHz, 61.44 MHz span, amplitude in dBm, one marker">
+  <figcaption>Figure 1. The analyzer full screen at 915 MHz, 61.44 MHz span, reference level &minus;20&nbsp;dBm and 10&nbsp;dB/div, with a level calibration (axis in dBm, <span class="tag">test build</span>) and a 2 MHz LO offset (<span class="tag">PR #548</span>): the DC line and its two spurs sit near 917&nbsp;MHz and the center is clean. Marker M1 reads 936.0524&nbsp;MHz, &minus;112.5&nbsp;dBm. No antenna: the noise floor rises at both band edges (see <a href="#noise">section 12</a>).</figcaption>
+</figure>
+
+<h2 id="screen">2. Reading the screen</h2>
+<table>
+  <tr><th>Element</th><th>Meaning</th></tr>
+  <tr><td>Top axis</td><td>Frequency in MHz. It follows the zoom and the pan, with lines on round values (1, 2, 5 &times; 10<sup>n</sup>).</td></tr>
+  <tr><td>Right axis</td><td>Level, in dBFS (dB relative to the converter&rsquo;s full scale), or in dBm with a calibration <span class="tag">test build</span>.</td></tr>
+  <tr><td><code>CENTER</code></td><td>Frequency at the middle of the view.</td></tr>
+  <tr><td><code>SPAN</code></td><td>Width of the view. Without zoom it equals the sample rate.</td></tr>
+  <tr><td><code>REF</code> <span class="tag">test build</span></td><td>Reference level: the value of the top line, in the displayed unit.</td></tr>
+  <tr><td><code>dB/div</code></td><td>Height of one of the ten vertical divisions (Log scale).</td></tr>
+  <tr><td><code>ZOOM</code></td><td>Zoom factor, shown top right when the view is zoomed.</td></tr>
+  <tr><td><code>HOLD</code></td><td>The display is frozen (<kbd>Space</kbd>).</td></tr>
+  <tr><td><code>CLIP</code></td><td>Share of samples at full scale over the last second: the receiver is overloaded. Lower the gain.</td></tr>
+</table>
+
+<h2 id="keyboard">3. Keyboard</h2>
+<p>Click once inside the spectrum first, so that it receives the keys.</p>
+<table>
+  <tr><th>Key</th><th>Action</th></tr>
+  <tr><td><kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>dB per division: 1, 2, 5, 10 or 20. The top line (reference level) stays where it is.</td></tr>
+  <tr><td><kbd>Shift</kbd>+<kbd>&uarr;</kbd> / <kbd>&darr;</kbd></td><td>Reference level up or down by one division. <span class="tag">test build</span> It lands on a multiple of the division in the displayed unit, so the grid stays on round values. It cannot go above 0&nbsp;dBFS.</td></tr>
+  <tr><td><kbd>&larr;</kbd> / <kbd>&rarr;</kbd></td><td>Pan by a tenth of the displayed span (when zoomed).</td></tr>
+  <tr><td><kbd>Space</kbd></td><td>Freeze or resume the display (HOLD).</td></tr>
+  <tr><td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td><td>Remove the marker under the cursor.</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Unpin the pinned markers.</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td><td>Open Settings (click outside the spectrum first).</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>&minus;</kbd></td><td>Zoom the flowgraph editor (block size). No effect on a full-screen analyzer.</td></tr>
+</table>
+
+<h2 id="mouse">4. Mouse and markers</h2>
+<table>
+  <tr><th>Gesture</th><th>Action</th></tr>
+  <tr><td>Wheel or pinch</td><td>Zoom in frequency, around the mouse position.</td></tr>
+  <tr><td>Left drag</td><td>Pan in frequency (when zoomed).</td></tr>
+  <tr><td>Right click</td><td>Back to the full view (resets zoom and pan).</td></tr>
+  <tr><td><kbd>Shift</kbd>+left click</td><td>Add a marker there, or remove the one that is there. It snaps to the highest peak within 6 pixels, so a one-pixel carrier is not missed.</td></tr>
+  <tr><td><kbd>Shift</kbd>+right click</td><td>Remove all markers.</td></tr>
+  <tr><td>Drag a marker</td><td>Move it. Hold <kbd>Alt</kbd> to follow the mouse exactly instead of snapping to a peak.</td></tr>
+  <tr><td><kbd>Alt</kbd> while hovering</td><td>The cursor readout follows the mouse exactly.</td></tr>
+  <tr><td>Click a marker&rsquo;s tag</td><td>Pin or unpin it.</td></tr>
+  <tr><td>Double click in an empty area</td><td>Add a band.</td></tr>
+</table>
+
+<h2 id="settings">5. Analyzer settings</h2>
+<p>The block&rsquo;s settings are in its header. Those marked <i>advanced</i> appear only when the block&rsquo;s <b>Advanced</b> switch is enabled.</p>
+<table>
+  <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
+  <tr><td>Mode</td><td>Spectrum + Waterfall</td><td>Spectrum + Waterfall, Spectrum, Waterfall or 3D Waterfall.</td></tr>
+  <tr><td>Range Min / Range Max</td><td>&minus;100 / 0 dBFS</td><td>Bottom and top of the scale. Always in dBFS, even when the display is in dBm: they are the internal values the keys change.</td></tr>
+  <tr><td>Spectrum Averaging</td><td>1</td><td>Smooths the trace over this many spectra (1 to 256). Averaging hides short bursts; use Max Hold or Spectral Density for those.</td></tr>
+  <tr><td>Waterfall Averaging</td><td>1</td><td>Spectra averaged per waterfall row (1 to 64).</td></tr>
+  <tr><td>Max Hold</td><td>Disabled</td><td>See <a href="#maxhold">section 6</a>.</td></tr>
+  <tr><td>Spectral Density</td><td>Disabled</td><td>See <a href="#density">section 7</a>.</td></tr>
+  <tr><td>Amplitude Scale <i>(advanced)</i></td><td>Log (dB/div)</td><td>Log: ten equal divisions, like a bench analyzer. Compressed: the older scale that compresses the extremes.</td></tr>
+  <tr><td>Persistence <i>(advanced)</i></td><td>256 spectra</td><td>Shown with Spectral Density: how fast it fades.</td></tr>
+  <tr><td>Colormap <i>(advanced)</i></td><td>&mdash;</td><td>Waterfall colors.</td></tr>
+  <tr><td>Waterfall Height <i>(advanced)</i></td><td>1024 rows</td><td>Number of rows kept.</td></tr>
+</table>
+
+<h2 id="maxhold">6. Max Hold</h2>
+<ul>
+  <li>Enable <b>Max Hold</b> in the block (Spectrum and Spectrum + Waterfall modes). A second trace keeps, at each frequency, the highest level seen since it was enabled, while the live trace keeps moving.</li>
+  <li>Useful for short or intermittent signals: meter bursts at 915&nbsp;MHz, remote controls, drone links, frequency hoppers. Let it run seconds or minutes to fill the envelope.</li>
+  <li>It starts after the averaging: with Spectrum Averaging at N, it waits for N spectra.</li>
+  <li><b>Reset</b>: disable and enable it again. It also starts over when the scale changes (&uarr;/&darr;, <kbd>Shift</kbd>+&uarr;/&darr;, Range Min/Max) or the averaging changes, so a <kbd>Shift</kbd>+&darr; clears the envelope.</li>
+  <li><kbd>Space</kbd> freezes the display only; Max Hold keeps accumulating while the analyzer computes.</li>
+</ul>
+
+<h2 id="density">7. Spectral Density</h2>
+<ul>
+  <li>Enable <b>Spectral Density</b> in the block. Behind the trace, a colored image shows how often each level was reached at each frequency: a frequency &times; level histogram over 256 levels, fed by every spectrum computed, like the persistence display of a real-time analyzer.</li>
+  <li>Bright colors are frequent levels, faint colors rare ones. A short burst that the averaged trace hides stays visible as a faint shape above the noise, and a steady signal and an intermittent one on the same frequency can be told apart.</li>
+  <li><b>Persistence</b> (advanced, shown once density is on): number of spectra for the density to fade to half, 256 by default. Small values follow quickly and forget quickly; large values keep rare events longer.</li>
+  <li>With density on, the amplitude axis is always linear in dB, as in the Log scale.</li>
+</ul>
+
+<h2 id="text">8. Text size</h2>
+<ul>
+  <li><b>Settings</b> (<kbd>Ctrl</kbd>+<kbd>,</kbd>, or the application menu at the left of the title bar) &rarr; <b>General</b> &rarr; <b>Appearance</b> &rarr; <b>Interface Scale</b>, in percent. The value is saved.</li>
+  <li><span class="tag">PR #547</span> The analyzer&rsquo;s own text (axis labels, header, cursor and marker readouts) follows the Interface Scale, live. Without it, that text keeps a fixed size whatever the setting.</li>
+  <li>The 3D waterfall keeps its own label sizes.</li>
+</ul>
+
+<h2 id="dbm">9. Readings in dBm <span class="tag">test build</span></h2>
+<p>With a calibration file for the radio, the analyzer shows dBm at the RX connector instead of dBFS. Without the file, nothing changes.</p>
+<h3>Where the file goes</h3>
+<p><code>calibration-&lt;serial&gt;.csv</code> in CyberEther&rsquo;s config folder: <code>~/.config/cyberether/</code> on Linux. For the B210 used here: <code>calibration-31B92DD.csv</code>. The log then reports <i>Using the level calibration</i>.</p>
+<h3>File format</h3>
+<pre>gain_db,100,500,1000,2000,3000
+level_dbm,-40,-40,-40,-40,-40
+20,-30.6,-28.4,-28.5,-32.1,-37.4
+40,,,,,-14.5</pre>
+<ul>
+  <li>First row: <code>gain_db</code>, then the measured frequencies in MHz.</li>
+  <li><code>level_dbm</code>: the level fed to the input at each frequency.</li>
+  <li>One row per RX gain with the level read in dBFS. An empty cell means &ldquo;not measured&rdquo;.</li>
+</ul>
+<p>From each cell the offset K = level_dbm &minus; reading + gain is computed, and a reading is shown as dBm = dBFS &minus; gain + K. Between frequencies K is interpolated; outside the measured range the nearest frequency is used; for a gain not in the file, the nearest measured gain is used, so a file measured at one gain corrects every gain, less precisely at distant gains.</p>
+<h3>Filling it by hand</h3>
+<ol>
+  <li>Connect a signal generator to the RX port and set a known level, for example &minus;40&nbsp;dBm (its specification is the reference, typically &plusmn;1 to &plusmn;2&nbsp;dB).</li>
+  <li>Set a manual gain in the SDR block, tune to each frequency of interest and read the tone with a marker, in dBFS.</li>
+  <li>Write the readings in a spreadsheet as above and save it as CSV.</li>
+</ol>
+<p>The measurement scripts at <a href="https://github.com/hgi586/b210-tools">github.com/hgi586/b210-tools</a> fill the same file automatically against an HP&nbsp;437B power meter (119 frequencies &times; every gain; reproducible to &plusmn;0.1&nbsp;dB on the clone).</p>
+<div class="note">
+  <b>Conditions.</b> The calibration applies with a <b>manual gain</b>; with automatic gain the display returns to dBFS. The correction is taken at the center frequency: on the B210 it changes by about 0.2&nbsp;dB per 50&nbsp;MHz, but by 5&nbsp;dB across the AD9361&rsquo;s step between 4000 and 4050&nbsp;MHz. The table was measured with the AD9361 IQ tracking off; CyberEther leaves it on, which can move a pure tone by a few tenths of a dB. The 0&nbsp;dBFS ceiling still applies: at gain 20 on the clone it ranges from about &minus;12&nbsp;dBm below 1&nbsp;GHz to about +2&nbsp;dBm near 4&nbsp;GHz.
+</div>
+
+<h2 id="center">10. The line at the center: LO Offset <span class="tag">PR #548</span></h2>
+<p>A line that stays at the center of the screen whatever the frequency is not a received signal: it is the AD9361&rsquo;s residual DC offset and local-oscillator leakage, typical of a direct-conversion receiver. On the clone it sits about 90&nbsp;dB below full scale, with two small spurs about 0.5&nbsp;MHz either side. To check: change the frequency by 1 or 2&nbsp;MHz; a real signal stays at its frequency, this line follows the center.</p>
+<p><b>SDR block &rarr; Advanced &rarr; LO Offset</b> (MHz, SoapySDR radios, 0 by default) tunes the LO that far from the frequency and lets the radio&rsquo;s DSP shift the band back. The line moves to frequency + offset; the axis is unchanged.</p>
+<table>
+  <tr><th>Offset at 61.44 MS/s</th><th>Result on the B210</th></tr>
+  <tr><td>0 (default)</td><td>Line at the center.</td></tr>
+  <tr><td>2 MHz</td><td>Line 2&nbsp;MHz right of center; band edges almost unchanged. <b>Recommended range: 1 to 3&nbsp;MHz.</b></td></tr>
+  <tr><td>10 MHz</td><td>Line 10&nbsp;MHz right of center, but with no decimation at 61.44&nbsp;MS/s the noisy band edges of both sides end up on the left: about 40&nbsp;MHz stays clean.</td></tr>
+</table>
+<p>The offset must be less than half the sample rate, and changing it restarts the receiver. At lower sample rates the radio decimates and its filters remove what wraps, so a larger offset costs little. In a saved flowgraph the value is in Hz: <code>loOffset: 2000000</code>.</p>
+
+<h2 id="realtime">11. What &ldquo;real time&rdquo; means here</h2>
+<p>At 61.44&nbsp;MS/s with 8192-point FFTs, each frame lasts 133&nbsp;&micro;s and the analyzer computes 7,500 spectra per second. Frames are contiguous, without overlap, with a Blackman window.</p>
+<ul>
+  <li>An event of 267&nbsp;&micro;s or longer (two frame lengths) is seen at full amplitude whatever its position: 100&nbsp;% probability of intercept from 267&nbsp;&micro;s.</li>
+  <li>Shorter events are still in the data, but attenuated by the window when they straddle two frames.</li>
+  <li>The waterfall (one row per spectrum, with Waterfall Averaging at 1) and Spectral Density show every frame; the trace averages the spectra of each block, which dilutes short bursts. Use Max Hold or Spectral Density for those.</li>
+  <li>All this holds only if no sample is lost: see <a href="#b210">section 13</a>.</li>
+</ul>
+
+<h2 id="noise">12. Reading noise levels</h2>
+<p>A level read on a tone is the tone&rsquo;s power. A level read on noise depends on the width of a frequency bin: with 8192 bins over 61.44&nbsp;MHz, each bin is 7.5&nbsp;kHz wide, and the Blackman window widens its noise bandwidth by about 1.7&times; (about 13&nbsp;kHz). To get a density, subtract 10&nbsp;log<sub>10</sub>(13,000) &asymp; 41&nbsp;dB.</p>
+<figure>
+  <img width="640" src="fig-noise-floor.png" alt="Noise floor between -120 and -100 dBm, rising at both band edges">
+  <figcaption>Figure 2. Noise floor on the clone at gain 20, in dBm <span class="tag">test build</span>: about &minus;117&nbsp;dBm per bin at the center, so about &minus;158&nbsp;dBm/Hz and a noise figure near 16&nbsp;dB at this low gain. The rise at both edges comes from the receiver&rsquo;s filters; the small lines near the center are the DC line and its spurs.</figcaption>
+</figure>
+
+<h2 id="b210">13. B210 setup for 61.44 MS/s</h2>
+<ul>
+  <li><b>USB buffering</b>: add to <code>~/.config/uhd.conf</code>:
+<pre>[type=b200]
+num_recv_frames=1024</pre>
+  UHD&rsquo;s default of 16 frames is about 0.5&nbsp;ms at 61.44&nbsp;MS/s and overflows; 1024 is about 34&nbsp;ms. The SDR block cannot pass this argument itself yet (<a href="https://github.com/luigifcruz/CyberEther/issues/514">issue #514</a>).</li>
+  <li><b>Duplicate block</b>: Memory &rarr; <b>Host</b> (pinned memory) when the spectrum runs on a discrete CUDA GPU.</li>
+  <li><b>SDR block</b>: Batches 16 &times; 8192 samples, Buffer Multiplier 64 (about 136&nbsp;ms of buffer) for recording.</li>
+  <li><b>Start-up</b> <span class="tag">PR #516</span>: the radio starts streaming before the CUDA blocks are ready; without this change, about the first second after launch is lost.</li>
+  <li><b>Kintex-7 clones</b>: always load the clone&rsquo;s own FPGA image (<code>UHD_IMAGES_DIR</code>, <code>fpga=&hellip;</code>), never the stock B210 image.</li>
+</ul>
+
+<h2 id="trouble">14. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause and remedy</th></tr>
+  <tr><td>Keys do nothing</td><td>Click inside the spectrum first. <kbd>Shift</kbd>+&uarr; does nothing at 0&nbsp;dBFS: that is the ceiling.</td></tr>
+  <tr><td>A line at the center</td><td>DC offset and LO leakage: use LO Offset (<a href="#center">section 10</a>).</td></tr>
+  <tr><td><code>CLIP</code> lit, extra lines appear</td><td>The receiver is overloaded; intermodulation products look like signals. Lower the gain.</td></tr>
+  <tr><td>Many <code>O</code> characters in the terminal</td><td>UHD overflows: check <code>num_recv_frames</code> (section 13), and the CPU load and temperature.</td></tr>
+  <tr><td>Axis still in dBFS with a calibration file</td><td>Automatic gain is on, the file name does not match the serial, or the file has an error (see the log). <span class="tag">test build</span></td></tr>
+  <tr><td>Text too small</td><td>Interface Scale (section 8), with <span class="tag">PR #547</span>.</td></tr>
+  <tr><td>Interface Scale not found</td><td><kbd>Ctrl</kbd>+<kbd>,</kbd> (comma), not <kbd>Ctrl</kbd>+<kbd>+</kbd>.</td></tr>
+</table>
+
+<p class="meta">Written with the help of Claude Code (Anthropic). Corrections welcome.</p>
+</body>
+</html>
