@@ -52,7 +52,7 @@
 <h1>Spectrum Analyzer Manual</h1>
 <p class="subtitle">CyberEther with a USRP B210 &mdash; controls, settings and measurements</p>
 
-<p class="meta">Written from the CyberEther source code (<code>main</code>, December 2026) and from tests on a USRP B210 clone (AD9361, Kintex-7) at 61.44 MS/s. Features that are not in CyberEther&rsquo;s <code>main</code> yet are marked with the pull request that adds them, for example <span class="tag">PR #548</span>, or <span class="tag">test build</span> for the dBm calibration and the reference-level display, which are not proposed yet.</p>
+<p class="meta">Written from the CyberEther source code (<code>main</code>, December 2026) and from tests on a USRP B210 clone (AD9361, Kintex-7) at 61.44 MS/s. Features that are not in CyberEther&rsquo;s <code>main</code> yet are marked with the pull request that adds them, for example <span class="tag">PR #548</span>, or <span class="tag">test build</span> for those not proposed yet (dBm calibration, reference level, external attenuator, overload badges, analyzer without Duplicate). <span class="tag">UHD #955</span> marks what also needs a UHD with that pull request.</p>
 
 <nav>
 <h3>Contents</h3>
@@ -67,6 +67,8 @@
   <li><a href="#text">Text size</a></li>
   <li><a href="#dbm">Readings in dBm</a></li>
   <li><a href="#center">The line at the center: LO Offset</a></li>
+  <li><a href="#overload">Overload indicators</a></li>
+  <li><a href="#attenuator">External attenuator</a></li>
   <li><a href="#realtime">What &ldquo;real time&rdquo; means here</a></li>
   <li><a href="#noise">Reading noise levels</a></li>
   <li><a href="#b210">B210 setup for 61.44 MS/s</a></li>
@@ -77,11 +79,12 @@
 <h2 id="overview">1. Overview</h2>
 <p>The <b>Spectrum Analyzer</b> block turns complex samples into a spectrum: it applies a window, computes an FFT, converts to dB and draws the result as a trace, a waterfall, a 3D waterfall, or a trace above a waterfall. A typical flowgraph is:</p>
 <pre>SDR  &rarr;  Duplicate (to CUDA, Memory: Host)  &rarr;  Spectrum Analyzer (CUDA)</pre>
-<p>Every FFT covers consecutive samples, with no gap between frames, so a burst cannot fall between two acquisitions as long as the stream loses nothing (see <a href="#realtime">section 11</a>).</p>
+<p><span class="tag">test build</span> The SDR block can be connected to a CUDA Spectrum Analyzer directly: when its input comes from the CPU, the analyzer makes the copy to the GPU itself, with host memory, and the Duplicate block is no longer needed. Flowgraphs that keep a Duplicate work as before.</p>
+<p>Every FFT covers consecutive samples, with no gap between frames, so a burst cannot fall between two acquisitions as long as the stream loses nothing (see <a href="#realtime">section 13</a>).</p>
 
 <figure>
   <img width="640" src="fig-analyzer-915-lo2.png" alt="Full-screen spectrum analyzer at 915 MHz, 61.44 MHz span, amplitude in dBm, one marker">
-  <figcaption>Figure 1. The analyzer full screen at 915 MHz, 61.44 MHz span, reference level &minus;20&nbsp;dBm and 10&nbsp;dB/div, with a level calibration (axis in dBm, <span class="tag">test build</span>) and a 2 MHz LO offset (<span class="tag">PR #548</span>): the DC line and its two spurs sit near 917&nbsp;MHz and the center is clean. Marker M1 reads 936.0524&nbsp;MHz, &minus;112.5&nbsp;dBm. No antenna: the noise floor rises at both band edges (see <a href="#noise">section 12</a>).</figcaption>
+  <figcaption>Figure 1. The analyzer full screen at 915 MHz, 61.44 MHz span, reference level &minus;20&nbsp;dBm and 10&nbsp;dB/div, with a level calibration (axis in dBm, <span class="tag">test build</span>) and a 2 MHz LO offset (<span class="tag">PR #548</span>): the DC line and its two spurs sit near 917&nbsp;MHz and the center is clean. Marker M1 reads 936.0524&nbsp;MHz, &minus;112.5&nbsp;dBm. No antenna: the noise floor rises at both band edges (see <a href="#noise">section 14</a>).</figcaption>
 </figure>
 
 <h2 id="screen">2. Reading the screen</h2>
@@ -95,7 +98,9 @@
   <tr><td><code>dB/div</code></td><td>Height of one of the ten vertical divisions (Log scale).</td></tr>
   <tr><td><code>ZOOM</code></td><td>Zoom factor, shown top right when the view is zoomed.</td></tr>
   <tr><td><code>HOLD</code></td><td>The display is frozen (<kbd>Space</kbd>).</td></tr>
-  <tr><td><code>CLIP</code></td><td>Share of samples at full scale over the last second: the receiver is overloaded. Lower the gain.</td></tr>
+  <tr><td><code>ATT</code> <span class="tag">test build</span></td><td>External attenuator declared in the SDR block (<a href="#attenuator">section 12</a>).</td></tr>
+  <tr><td><code>CLIP</code></td><td>Red. Share of samples at full scale over the last second: the receiver is overloaded. Lower the gain (<a href="#overload">section 11</a>).</td></tr>
+  <tr><td><code>ADC HIGH</code>, <code>RF OVLD</code> <span class="tag">UHD #955</span> <span class="tag">test build</span></td><td>Orange. Early warnings from the AD9361 itself (<a href="#overload">section 11</a>).</td></tr>
 </table>
 
 <h2 id="keyboard">3. Keyboard</h2>
@@ -203,41 +208,87 @@ level_dbm,-40,-40,-40,-40,-40
 </table>
 <p>The offset must be less than half the sample rate, and changing it restarts the receiver. At lower sample rates the radio decimates and its filters remove what wraps, so a larger offset costs little. In a saved flowgraph the value is in Hz: <code>loOffset: 2000000</code>.</p>
 
-<h2 id="realtime">11. What &ldquo;real time&rdquo; means here</h2>
+<h2 id="overload">11. Overload indicators</h2>
+<p>An overloaded receiver adds signals that are not there: intermodulation products and a raised noise floor look exactly like real signals. Three badges, top right of the spectrum, warn about it.</p>
+<table>
+  <tr><th>Badge</th><th>Source</th><th>Meaning</th></tr>
+  <tr><td><code>CLIP 0.2%</code> (red)</td><td>Counted on the host, any radio</td><td>Samples at full scale, as a share of the last second. The ADC is saturated: lower the gain.</td></tr>
+  <tr><td><code>ADC HIGH</code> (orange) <span class="tag">UHD #955</span></td><td>AD9361 small ADC overload</td><td>The ADC is a few dB from full scale (about &minus;2&nbsp;dBFS on the clone). An early warning before CLIP.</td></tr>
+  <tr><td><code>RF OVLD</code> (orange) <span class="tag">UHD #955</span></td><td>AD9361 LMT detectors, after the LNA and mixer</td><td>The RF front end is overloaded. The cause can be a strong signal <b>outside the displayed band</b>, which never shows as clipped samples. On the clone at 94.9&nbsp;MHz, the FM band set these detectors from a gain of 40&nbsp;dB.</td></tr>
+</table>
+<ul>
+  <li><b>Where the AD9361 signals come from.</b> The badges ADC HIGH and RF OVLD need a radio that reports UHD&rsquo;s <code>overload</code> sensor: the USRP B200 series with a UHD that includes <a href="https://github.com/EttusResearch/uhd/pull/955">EttusResearch/uhd#955</a> (not yet released). The SDR block reads it every 50&nbsp;ms. Without it, only CLIP is shown. A large ADC overload or digital saturation reported by the radio also lights CLIP.</li>
+  <li><b>They latch.</b> The AD9361 keeps each signal set until the <b>next gain change</b>, so a badge stays lit after a short burst, until the gain is changed. Lowering the gain both cures the overload and clears the badge.</li>
+  <li><b>Change the gain once after starting.</b> The signals are also set when the stream starts. CyberEther shows them only after it has read them clear once, so the start-up state is not shown as an overload. Changing the gain once after launch clears them and arms the badges.</li>
+  <li><b>What to do</b>: lower the gain. For RF OVLD caused by a strong signal elsewhere, a band-pass filter or an <a href="#attenuator">external attenuator</a> in front of the radio helps more than a lower gain.</li>
+</ul>
+
+<h2 id="attenuator">12. External attenuator <span class="tag">test build</span></h2>
+<p>To measure signals stronger than the radio alone can take, a bench analyzer switches an attenuator in front of its mixer. With an SDR the same is done with an SMA attenuator (pad) screwed onto the RX input.</p>
+<ol>
+  <li>Screw the pad onto the RX port (10 or 20&nbsp;dB are the common SMA values).</li>
+  <li>In the SDR block, set <b>Input Attenuator</b> to the same value: None, 10, 20 or 30&nbsp;dB.</li>
+  <li>The levels are then shown as they are <b>before</b> the pad, and the header shows <code>ATT 20 dB</code>. With a <a href="#dbm">calibration</a> they read in dBm at the pad&rsquo;s input; without one, in dBFS shifted by the attenuation.</li>
+</ol>
+<ul>
+  <li>The displayed noise floor rises by the attenuation too, so weak signals disappear first. Use the pad only when needed, and remove it (and set None) for weak signals.</li>
+  <li>The setting does not detect the pad: it only corrects the display. Forgetting it gives levels off by the pad&rsquo;s value.</li>
+  <li>A pad&rsquo;s real attenuation differs a little from its marking (on the bench used here, a generic &ldquo;10&nbsp;dB&rdquo; SMA pad measured 9.6 to 10.9&nbsp;dB up to 6&nbsp;GHz). Another value can be set in a saved flowgraph: <code>inputAttenuation: 10.4</code> (dB).</li>
+</ul>
+
+<h2 id="realtime">13. What &ldquo;real time&rdquo; means here</h2>
 <p>At 61.44&nbsp;MS/s with 8192-point FFTs, each frame lasts 133&nbsp;&micro;s and the analyzer computes 7,500 spectra per second. Frames are contiguous, without overlap, with a Blackman window.</p>
 <ul>
   <li>An event of 267&nbsp;&micro;s or longer (two frame lengths) is seen at full amplitude whatever its position: 100&nbsp;% probability of intercept from 267&nbsp;&micro;s.</li>
   <li>Shorter events are still in the data, but attenuated by the window when they straddle two frames.</li>
   <li>The waterfall (one row per spectrum, with Waterfall Averaging at 1) and Spectral Density show every frame; the trace averages the spectra of each block, which dilutes short bursts. Use Max Hold or Spectral Density for those.</li>
-  <li>All this holds only if no sample is lost: see <a href="#b210">section 13</a>.</li>
+  <li>All this holds only if no sample is lost: see <a href="#b210">section 15</a>.</li>
 </ul>
 
-<h2 id="noise">12. Reading noise levels</h2>
-<p>A level read on a tone is the tone&rsquo;s power. A level read on noise depends on the width of a frequency bin: with 8192 bins over 61.44&nbsp;MHz, each bin is 7.5&nbsp;kHz wide, and the Blackman window widens its noise bandwidth by about 1.7&times; (about 13&nbsp;kHz). To get a density, subtract 10&nbsp;log<sub>10</sub>(13,000) &asymp; 41&nbsp;dB.</p>
+<h2 id="noise">14. Reading noise levels</h2>
+<p>A level read on a tone is the tone&rsquo;s power. A level read on noise depends on the width of a frequency bin: with 8192 bins over 61.44&nbsp;MHz, each bin is 7.5&nbsp;kHz wide, and the Blackman window widens its noise bandwidth by about 1.7&times; (about 13&nbsp;kHz). So a noise level read in one bin covers about 13,000&nbsp;Hz. To express it per hertz (a density, in dBm/Hz), subtract 41&nbsp;dB, which is 10&nbsp;&times;&nbsp;log<sub>10</sub>(13,000). Example: &minus;117&nbsp;dBm read in a bin is about &minus;158&nbsp;dBm/Hz.</p>
 <figure>
   <img width="640" src="fig-noise-floor.png" alt="Noise floor between -120 and -100 dBm, rising at both band edges">
   <figcaption>Figure 2. Noise floor on the clone at gain 20, in dBm <span class="tag">test build</span>: about &minus;117&nbsp;dBm per bin at the center, so about &minus;158&nbsp;dBm/Hz and a noise figure near 16&nbsp;dB at this low gain. The rise at both edges comes from the receiver&rsquo;s filters; the small lines near the center are the DC line and its spurs.</figcaption>
 </figure>
 
-<h2 id="b210">13. B210 setup for 61.44 MS/s</h2>
+<h3 id="resolution">Finer resolution</h3>
+<p>The frequency resolution is the width of a bin, the sample rate divided by the FFT size; with the Blackman window, the effective resolution bandwidth (RBW) is about 1.7 bins. The FFT size is the SDR block&rsquo;s <b>Time Samples</b>.</p>
+<table>
+  <tr><th>FFT size at 61.44 MS/s</th><th>Bin / RBW</th><th>Frame length</th><th>Measured on this laptop (30 s takes, CUDA)</th></tr>
+  <tr><td>16 &times; 8,192</td><td>7.5 kHz / 13 kHz</td><td>133&nbsp;&micro;s</td><td>No loss</td></tr>
+  <tr><td>8 &times; 16,384</td><td>3.75 kHz / 6.5 kHz</td><td>267&nbsp;&micro;s</td><td>No loss</td></tr>
+  <tr><td>4 &times; 32,768</td><td>1.9 kHz / 3.2 kHz</td><td>533&nbsp;&micro;s</td><td>Samples lost (235 M in 30 s)</td></tr>
+  <tr><td>2 &times; 65,536</td><td>0.94 kHz / 1.6 kHz</td><td>1.07&nbsp;ms</td><td>Samples lost (560 M in 30 s)</td></tr>
+</table>
+<p>Keep Batches &times; Time Samples about the same (131,072 here), so that the buffers keep their size. With the larger FFTs, one CyberEther thread saturated a CPU core while the CUDA GPU stayed below 40&nbsp;% busy, so the limit is in the processing around the FFT, not the FFT itself; it may differ on another computer. A larger FFT also lowers the noise per bin (by 3&nbsp;dB each time the size doubles) but lengthens the frames, so short bursts are diluted: it trades time resolution for frequency resolution, like the RBW of a bench analyzer.</p>
+<div class="note">
+  <b>The better way</b> to see narrow signals is to <b>lower the sample rate</b> around them rather than enlarge the FFT: at 3.84&nbsp;MS/s with 8,192 points a bin is 470&nbsp;Hz, with short frames, no extra memory and much less processing. The span is then 3.84&nbsp;MHz instead of 61.44&nbsp;MHz: use the full rate to find a signal, then a lower rate centered on it to look at it closely.
+</div>
+
+<h2 id="b210">15. B210 setup for 61.44 MS/s</h2>
 <ul>
   <li><b>USB buffering</b>: add to <code>~/.config/uhd.conf</code>:
 <pre>[type=b200]
 num_recv_frames=1024</pre>
   UHD&rsquo;s default of 16 frames is about 0.5&nbsp;ms at 61.44&nbsp;MS/s and overflows; 1024 is about 34&nbsp;ms. The SDR block cannot pass this argument itself yet (<a href="https://github.com/luigifcruz/CyberEther/issues/514">issue #514</a>).</li>
-  <li><b>Duplicate block</b>: Memory &rarr; <b>Host</b> (pinned memory) when the spectrum runs on a discrete CUDA GPU.</li>
+  <li><b>Duplicate block</b>: Memory &rarr; <b>Host</b> (pinned memory) when the spectrum runs on a discrete CUDA GPU. <span class="tag">test build</span> The analyzer does this itself when the SDR is connected to it directly.</li>
   <li><b>SDR block</b>: Batches 16 &times; 8192 samples, Buffer Multiplier 64 (about 136&nbsp;ms of buffer) for recording.</li>
   <li><b>Start-up</b> <span class="tag">PR #516</span>: the radio starts streaming before the CUDA blocks are ready; without this change, about the first second after launch is lost.</li>
   <li><b>Kintex-7 clones</b>: always load the clone&rsquo;s own FPGA image (<code>UHD_IMAGES_DIR</code>, <code>fpga=&hellip;</code>), never the stock B210 image.</li>
 </ul>
 
-<h2 id="trouble">14. Troubleshooting</h2>
+<h2 id="trouble">16. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause and remedy</th></tr>
   <tr><td>Keys do nothing</td><td>Click inside the spectrum first. <kbd>Shift</kbd>+&uarr; does nothing at 0&nbsp;dBFS: that is the ceiling.</td></tr>
   <tr><td>A line at the center</td><td>DC offset and LO leakage: use LO Offset (<a href="#center">section 10</a>).</td></tr>
   <tr><td><code>CLIP</code> lit, extra lines appear</td><td>The receiver is overloaded; intermodulation products look like signals. Lower the gain.</td></tr>
-  <tr><td>Many <code>O</code> characters in the terminal</td><td>UHD overflows: check <code>num_recv_frames</code> (section 13), and the CPU load and temperature.</td></tr>
+  <tr><td><code>RF OVLD</code> lit, nothing strong on screen</td><td>A strong signal outside the displayed band overloads the front end. Lower the gain, or add a filter or an attenuator (sections 11 and 12).</td></tr>
+  <tr><td><code>ADC HIGH</code> / <code>RF OVLD</code> never appear</td><td>The UHD in use has no <code>overload</code> sensor (UHD #955), or the gain has not been changed since the stream started (section 11).</td></tr>
+  <tr><td>A badge stays lit</td><td>The AD9361 signals latch until the next gain change: change the gain.</td></tr>
+  <tr><td>Levels off by 10 or 20&nbsp;dB</td><td>Input Attenuator does not match the pad on the input (section 12).</td></tr>
+  <tr><td>Many <code>O</code> characters in the terminal</td><td>UHD overflows: check <code>num_recv_frames</code> (section 15), and the CPU load and temperature.</td></tr>
   <tr><td>Axis still in dBFS with a calibration file</td><td>Automatic gain is on, the file name does not match the serial, or the file has an error (see the log). <span class="tag">test build</span></td></tr>
   <tr><td>Text too small</td><td>Interface Scale (section 8), with <span class="tag">PR #547</span>.</td></tr>
   <tr><td>Interface Scale not found</td><td><kbd>Ctrl</kbd>+<kbd>,</kbd> (comma), not <kbd>Ctrl</kbd>+<kbd>+</kbd>.</td></tr>
